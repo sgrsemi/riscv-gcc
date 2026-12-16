@@ -451,6 +451,8 @@ static const struct riscv_ext_version riscv_ext_version_table[] =
 
   {"xventanacondops", ISA_SPEC_CLASS_NONE, 1, 0},
 
+  {"xnice", ISA_SPEC_CLASS_NONE, 1, 0},
+
   {"xsfvcp",   ISA_SPEC_CLASS_NONE, 1, 0},
   {"xsfcease", ISA_SPEC_CLASS_NONE, 1, 0},
   {"zpn",   ISA_SPEC_CLASS_NONE, 0, 94},
@@ -1359,6 +1361,20 @@ riscv_subset_list::check_conflict_ext ()
 	      "extensions",
 	      m_arch);
 
+  if (lookup ("xnice"))
+    {
+      if (m_xlen != 32)
+	error_at (m_loc, "%<-march=%s%>: xnice extension supports in rv32 only",
+		  m_arch);
+
+      if (lookup ("f") || lookup ("d") || lookup ("zfinx")
+	  || lookup ("zdinx") || lookup ("zhinx") || lookup ("zhinxmin"))
+	error_at (m_loc,
+		  "%<-march=%s%>: xnice conflicts with floating-point "
+		  "extensions",
+		  m_arch);
+    }
+
   /* 'H' hypervisor extension requires base ISA with 32 registers.  */
   if (lookup ("e") && lookup ("h"))
     error_at (m_loc, "%<-march=%s%>: h extension requires i extension", m_arch);
@@ -1816,6 +1832,8 @@ static const riscv_ext_flag_table_t riscv_ext_flag_table[] =
   RISCV_EXT_FLAG_ENTRY ("xtheadvector",  x_target_flags, MASK_VECTOR),
 
   RISCV_EXT_FLAG_ENTRY ("xventanacondops", x_riscv_xventana_subext, MASK_XVENTANACONDOPS),
+
+  RISCV_EXT_FLAG_ENTRY ("xnice", x_riscv_xnice_subext, MASK_XNICE),
 
   RISCV_EXT_FLAG_ENTRY ("xsfvcp",   x_riscv_sifive_subext, MASK_XSFVCP),
   RISCV_EXT_FLAG_ENTRY ("xsfcease", x_riscv_sifive_subext, MASK_XSFCEASE),

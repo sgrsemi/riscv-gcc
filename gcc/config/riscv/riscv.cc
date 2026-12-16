@@ -5564,12 +5564,163 @@ riscv_expand_int_scc (rtx target, enum rtx_code code, rtx op0, rtx op1, bool *in
     }
 }
 
+/* Helpers for the NICE scalar floating-point extension (xnice).  The
+   custom SLT/SGT instructions return an all-ones mask when true and zero
+   otherwise, while the rest of GCC expects a 0/1 boolean.  */
+
+static rtx
+riscv_xnice_cmp_mask (bool gt_p, rtx op0, rtx op1)
+{
+  rtx res = gen_reg_rtx (SImode);
+  if (gt_p)
+    emit_insn (gen_xnice_sgt (res, op0, op1));
+  else
+    emit_insn (gen_xnice_slt (res, op0, op1));
+  return res;
+}
+
+static rtx
+riscv_xnice_mask_to_bool (rtx mask)
+{
+  rtx res = gen_reg_rtx (SImode);
+  riscv_emit_binary (NE, res, mask, const0_rtx);
+  return res;
+}
+
+static rtx
+riscv_xnice_not_bool (rtx x)
+{
+  return riscv_force_binary (SImode, XOR, x, const1_rtx);
+}
+
+static rtx
+riscv_xnice_nan_bool (rtx op)
+{
+  rtx bits = gen_reg_rtx (SImode);
+  rtx low = gen_lowpart (SImode, op);
+  riscv_emit_binary (ASHIFT, bits, low, const1_rtx);
+  rtx limit = force_reg (SImode, gen_int_mode (0xff000000, SImode));
+  rtx res = gen_reg_rtx (SImode);
+  riscv_emit_binary (GTU, res, bits, limit);
+  return res;
+}
+
+static rtx
+riscv_xnice_ordered_bool (rtx op0, rtx op1)
+{
+  rtx n0 = riscv_xnice_nan_bool (op0);
+  rtx n1 = riscv_xnice_nan_bool (op1);
+  rtx unord = riscv_force_binary (SImode, IOR, n0, n1);
+  rtx res = gen_reg_rtx (SImode);
+  riscv_emit_binary (EQ, res, unord, const0_rtx);
+  return res;
+}
+
+static rtx
+riscv_xnice_expand_fp_compare_bool (enum rtx_code code, rtx op0, rtx op1)
+{
+  op0 = force_reg (SFmode, op0);
+  op1 = force_reg (SFmode, op1);
+
+  switch (code)
+    {
+    case LT:
+      return riscv_xnice_mask_to_bool
+	(riscv_xnice_cmp_mask (false, op0, op1));
+    case GT:
+      return riscv_xnice_mask_to_bool
+	(riscv_xnice_cmp_mask (true, op0, op1));
+    case LTGT:
+      {
+	rtx lt = riscv_xnice_mask_to_bool
+	  (riscv_xnice_cmp_mask (false, op0, op1));
+	rtx gt = riscv_xnice_mask_to_bool
+	  (riscv_xnice_cmp_mask (true, op0, op1));
+	return riscv_force_binary (SImode, IOR, lt, gt);
+      }
+    case ORDERED:
+      return riscv_xnice_ordered_bool (op0, op1);
+    case UNORDERED:
+      {
+	rtx ordered = riscv_xnice_ordered_bool (op0, op1);
+	return riscv_xnice_not_bool (ordered);
+      }
+    case LE:
+    case UNLE:
+      {
+	rtx gt = riscv_xnice_mask_to_bool
+	  (riscv_xnice_cmp_mask (true, op0, op1));
+	rtx not_gt = riscv_xnice_not_bool (gt);
+	if (code == UNLE)
+	  return not_gt;
+	rtx ordered = riscv_xnice_ordered_bool (op0, op1);
+	return riscv_force_binary (SImode, AND, ordered, not_gt);
+      }
+    case GE:
+    case UNGE:
+      {
+	rtx lt = riscv_xnice_mask_to_bool
+	  (riscv_xnice_cmp_mask (false, op0, op1));
+	rtx not_lt = riscv_xnice_not_bool (lt);
+	if (code == UNGE)
+	  return not_lt;
+	rtx ordered = riscv_xnice_ordered_bool (op0, op1);
+	return riscv_force_binary (SImode, AND, ordered, not_lt);
+      }
+    case UNLT:
+      {
+	rtx lt = riscv_xnice_mask_to_bool
+	  (riscv_xnice_cmp_mask (false, op0, op1));
+	rtx ordered = riscv_xnice_ordered_bool (op0, op1);
+	rtx unord = riscv_xnice_not_bool (ordered);
+	return riscv_force_binary (SImode, IOR, unord, lt);
+      }
+    case UNGT:
+      {
+	rtx gt = riscv_xnice_mask_to_bool
+	  (riscv_xnice_cmp_mask (true, op0, op1));
+	rtx ordered = riscv_xnice_ordered_bool (op0, op1);
+	rtx unord = riscv_xnice_not_bool (ordered);
+	return riscv_force_binary (SImode, IOR, unord, gt);
+      }
+    case EQ:
+    case NE:
+    case UNEQ:
+      {
+	rtx lt = riscv_xnice_mask_to_bool
+	  (riscv_xnice_cmp_mask (false, op0, op1));
+	rtx gt = riscv_xnice_mask_to_bool
+	  (riscv_xnice_cmp_mask (true, op0, op1));
+	rtx neq = riscv_force_binary (SImode, IOR, lt, gt);
+	rtx ordered = riscv_xnice_ordered_bool (op0, op1);
+	rtx eq = riscv_force_binary (SImode, AND, ordered,
+				     riscv_xnice_not_bool (neq));
+	if (code == EQ)
+	  return eq;
+	if (code == NE)
+	  return riscv_xnice_not_bool (eq);
+	rtx unord = riscv_xnice_not_bool (ordered);
+	return riscv_force_binary (SImode, IOR, unord, eq);
+      }
+    default:
+      gcc_unreachable ();
+    }
+}
+
 /* Like riscv_expand_int_scc, but for floating-point comparisons.  */
 
 void
 riscv_expand_float_scc (rtx target, enum rtx_code code, rtx op0, rtx op1,
 			bool *invert_ptr)
 {
+  if (TARGET_XNICE && GET_MODE (op0) == SFmode)
+    {
+      rtx res = riscv_xnice_expand_fp_compare_bool (code, op0, op1);
+      gcc_assert (GET_MODE (target) == SImode);
+      emit_move_insn (target, res);
+      return;
+    }
+
   riscv_emit_float_compare (&code, &op0, &op1, invert_ptr);
 
   machine_mode mode = GET_MODE (target);
@@ -5587,7 +5738,20 @@ riscv_expand_float_scc (rtx target, enum rtx_code code, rtx op0, rtx op1,
 void
 riscv_expand_conditional_branch (rtx label, rtx_code code, rtx op0, rtx op1)
 {
-  if (FLOAT_MODE_P (GET_MODE (op1)))
+  if (TARGET_XNICE && GET_MODE (op0) == SFmode)
+    {
+      if (code == LT || code == GT)
+	{
+	  rtx op0_reg = force_reg (SFmode, op0);
+	  rtx op1_reg = force_reg (SFmode, op1);
+	  op0 = riscv_xnice_cmp_mask (code == GT, op0_reg, op1_reg);
+	}
+      else
+	op0 = riscv_xnice_expand_fp_compare_bool (code, op0, op1);
+      op1 = const0_rtx;
+      code = NE;
+    }
+  else if (FLOAT_MODE_P (GET_MODE (op1)))
     riscv_emit_float_compare (&code, &op0, &op1);
   else
     riscv_emit_int_compare (&code, &op0, &op1);

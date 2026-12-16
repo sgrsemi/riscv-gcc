@@ -72,6 +72,10 @@
   UNSPEC_FMAXM
   UNSPEC_FCLASS
 
+  ;; NICE scalar floating-point extension (xnice).
+  UNSPEC_XNICE_SLT
+  UNSPEC_XNICE_SGT
+
   ;; Stack tie
   UNSPEC_TIE
 
@@ -935,8 +939,12 @@
   [(set (match_operand:ANYF            0 "register_operand" "=f")
 	(plus:ANYF (match_operand:ANYF 1 "register_operand" " f")
 		   (match_operand:ANYF 2 "register_operand" " f")))]
-  "TARGET_HARD_FLOAT || TARGET_ZFINX"
-  "fadd.<fmt>\t%0,%1,%2"
+  "TARGET_HARD_FLOAT || TARGET_ZFINX || TARGET_XNICE"
+{
+  if (TARGET_XNICE)
+    return ".insn r 0xb, 7, 0x0, %0, %1, %2";
+  return "fadd.<fmt>\t%0,%1,%2";
+}
   [(set_attr "type" "fadd")
    (set_attr "mode" "<UNITMODE>")])
 
@@ -1124,8 +1132,12 @@
   [(set (match_operand:ANYF             0 "register_operand" "=f")
 	(minus:ANYF (match_operand:ANYF 1 "register_operand" " f")
 		    (match_operand:ANYF 2 "register_operand" " f")))]
-  "TARGET_HARD_FLOAT || TARGET_ZFINX"
-  "fsub.<fmt>\t%0,%1,%2"
+  "TARGET_HARD_FLOAT || TARGET_ZFINX || TARGET_XNICE"
+{
+  if (TARGET_XNICE)
+    return ".insn r 0xb, 7, 0x1, %0, %1, %2";
+  return "fsub.<fmt>\t%0,%1,%2";
+}
   [(set_attr "type" "fadd")
    (set_attr "mode" "<UNITMODE>")])
 
@@ -1329,8 +1341,12 @@
   [(set (match_operand:ANYF               0 "register_operand" "=f")
 	(mult:ANYF (match_operand:ANYF    1 "register_operand" " f")
 		      (match_operand:ANYF 2 "register_operand" " f")))]
-  "TARGET_HARD_FLOAT  || TARGET_ZFINX"
-  "fmul.<fmt>\t%0,%1,%2"
+  "TARGET_HARD_FLOAT  || TARGET_ZFINX || TARGET_XNICE"
+{
+  if (TARGET_XNICE)
+    return ".insn r 0xb, 7, 0x2, %0, %1, %2";
+  return "fmul.<fmt>\t%0,%1,%2";
+}
   [(set_attr "type" "fmul")
    (set_attr "mode" "<UNITMODE>")])
 
@@ -1707,8 +1723,12 @@
   [(set (match_operand:ANYF           0 "register_operand" "=f")
 	(div:ANYF (match_operand:ANYF 1 "register_operand" " f")
 		  (match_operand:ANYF 2 "register_operand" " f")))]
-  "(TARGET_HARD_FLOAT || TARGET_ZFINX) && TARGET_FDIV"
-  "fdiv.<fmt>\t%0,%1,%2"
+  "((TARGET_HARD_FLOAT || TARGET_ZFINX) && TARGET_FDIV) || TARGET_XNICE"
+{
+  if (TARGET_XNICE)
+    return ".insn r 0xb, 7, 0x3, %0, %1, %2";
+  return "fdiv.<fmt>\t%0,%1,%2";
+}
   [(set_attr "type" "fdiv")
    (set_attr "mode" "<UNITMODE>")])
 
@@ -1839,10 +1859,18 @@
 (define_insn "abs<mode>2"
   [(set (match_operand:ANYF           0 "register_operand" "=f")
 	(abs:ANYF (match_operand:ANYF 1 "register_operand" " f")))]
-  "TARGET_HARD_FLOAT || TARGET_ZFINX"
-  "fabs.<fmt>\t%0,%1"
+  "TARGET_HARD_FLOAT || TARGET_ZFINX || TARGET_XNICE"
+{
+  if (TARGET_XNICE)
+    return "slli\t%0,%1,1;srli\t%0,%0,1";
+  return "fabs.<fmt>\t%0,%1";
+}
   [(set_attr "type" "fmove")
-   (set_attr "mode" "<UNITMODE>")])
+   (set_attr "mode" "<UNITMODE>")
+   (set (attr "length")
+	(if_then_else (match_test "TARGET_XNICE")
+		      (const_string "8")
+		      (const_string "4")))])
 
 (define_insn "copysign<mode>3"
   [(set (match_operand:ANYF 0 "register_operand"               "=f")
@@ -1861,6 +1889,28 @@
   "fneg.<fmt>\t%0,%1"
   [(set_attr "type" "fmove")
    (set_attr "mode" "<UNITMODE>")])
+
+;; NICE scalar floating-point compare instructions.  These write an all-ones
+;; mask when the comparison is true and zero otherwise.
+(define_insn "xnice_slt"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+	(unspec:SI [(match_operand:SF 1 "register_operand" "f")
+		    (match_operand:SF 2 "register_operand" "f")]
+		   UNSPEC_XNICE_SLT))]
+  "TARGET_XNICE"
+  ".insn r 0xb, 7, 0x6, %0, %1, %2"
+  [(set_attr "type" "fcmp")
+   (set_attr "mode" "SF")])
+
+(define_insn "xnice_sgt"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+	(unspec:SI [(match_operand:SF 1 "register_operand" "f")
+		    (match_operand:SF 2 "register_operand" "f")]
+		   UNSPEC_XNICE_SGT))]
+  "TARGET_XNICE"
+  ".insn r 0xb, 7, 0x7, %0, %1, %2"
+  [(set_attr "type" "fcmp")
+   (set_attr "mode" "SF")])
 
 ;;
 ;;  ....................
@@ -2368,7 +2418,7 @@
   [(set (match_operand:SI      0 "register_operand" "=r")
 	(fix_ops:SI
 	    (match_operand:ANYF 1 "register_operand" " f")))]
-  "TARGET_HARD_FLOAT || TARGET_ZFINX"
+  "TARGET_HARD_FLOAT || TARGET_ZFINX || TARGET_XNICE"
 {
   if (TARGET_64BIT)
     {
@@ -2386,8 +2436,12 @@
   [(set (match_operand:SI      0 "register_operand" "=r")
 	(fix_ops:SI
 	    (match_operand:ANYF 1 "register_operand" " f")))]
-  "TARGET_HARD_FLOAT || TARGET_ZFINX"
-  "fcvt.w<u>.<ANYF:fmt> %0,%1,rtz"
+  "TARGET_HARD_FLOAT || TARGET_ZFINX || TARGET_XNICE"
+{
+  if (TARGET_XNICE)
+    return ".insn r 0xb, 7, 0x5, %0, %1, zero";
+  return "fcvt.w<u>.<ANYF:fmt> %0,%1,rtz";
+}
   [(set_attr "type" "fcvt_f2i")
    (set_attr "mode" "<ANYF:MODE>")])
 
@@ -2413,8 +2467,12 @@
   [(set (match_operand:ANYF    0 "register_operand" "= f")
 	(float:ANYF
 	    (match_operand:GPR 1 "reg_or_0_operand" " rJ")))]
-  "TARGET_HARD_FLOAT || TARGET_ZFINX"
-  "fcvt.<ANYF:fmt>.<GPR:ifmt>\t%0,%z1"
+  "TARGET_HARD_FLOAT || TARGET_ZFINX || TARGET_XNICE"
+{
+  if (TARGET_XNICE)
+    return ".insn r 0xb, 7, 0x4, %0, %z1, zero";
+  return "fcvt.<ANYF:fmt>.<GPR:ifmt>\t%0,%z1";
+}
   [(set_attr "type" "fcvt_i2f")
    (set_attr "mode" "<ANYF:MODE>")])
 
@@ -2422,8 +2480,12 @@
   [(set (match_operand:ANYF    0 "register_operand" "= f")
 	(unsigned_float:ANYF
 	    (match_operand:GPR 1 "reg_or_0_operand" " rJ")))]
-  "TARGET_HARD_FLOAT || TARGET_ZFINX"
-  "fcvt.<ANYF:fmt>.<GPR:ifmt>u\t%0,%z1"
+  "TARGET_HARD_FLOAT || TARGET_ZFINX || TARGET_XNICE"
+{
+  if (TARGET_XNICE)
+    return ".insn r 0xb, 7, 0x4, %0, %z1, zero";
+  return "fcvt.<ANYF:fmt>.<GPR:ifmt>u\t%0,%z1";
+}
   [(set_attr "type" "fcvt_i2f")
    (set_attr "mode" "<ANYF:MODE>")])
 
@@ -3668,9 +3730,10 @@
 				 (label_ref (match_operand 3 ""))
 				 (pc)))
 	      (clobber (match_operand 4 ""))])]
-  "TARGET_HARD_FLOAT || TARGET_ZFINX"
+  "TARGET_HARD_FLOAT || TARGET_ZFINX || TARGET_XNICE"
 {
-  if (!signed_order_operator (operands[0], GET_MODE (operands[0])))
+  if (TARGET_XNICE
+      || !signed_order_operator (operands[0], GET_MODE (operands[0])))
     {
       riscv_expand_conditional_branch (operands[3], GET_CODE (operands[0]),
 				       operands[1], operands[2]);
@@ -3827,7 +3890,7 @@
 	(match_operator:SI 1 "fp_scc_comparison"
 	     [(match_operand:ANYF 2 "register_operand")
 	      (match_operand:ANYF 3 "register_operand")]))]
-  "TARGET_HARD_FLOAT || TARGET_ZFINX"
+  "TARGET_HARD_FLOAT || TARGET_ZFINX || TARGET_XNICE"
 {
   riscv_expand_float_scc (operands[0], GET_CODE (operands[1]), operands[2],
 			  operands[3]);
