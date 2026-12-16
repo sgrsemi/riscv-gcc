@@ -22,8 +22,8 @@
 ;; Register constraints
 
 (define_register_constraint "f" "TARGET_HARD_FLOAT ? FP_REGS :
-  (TARGET_ZFINX ? GR_REGS : NO_REGS)"
-  "A floating-point register (if available, reuse GPR as FPR when use zfinx).")
+  ((TARGET_ZFINX || TARGET_XNICE) ? GR_REGS : NO_REGS)"
+  "A floating-point register (if available, reuse GPR as FPR when use zfinx or xnice).")
 
 (define_register_constraint "j" "SIBCALL_REGS"
   "@internal")
